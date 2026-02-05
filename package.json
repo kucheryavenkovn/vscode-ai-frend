@@ -11,7 +11,7 @@
 		"type": "git",
 		"url": "https://github.com/azheval/vscode-ai-frend.git"
 	},
-  "version": "2.0.0",
+  "version": "2.1.0",
   "license": "MIT",
   "engines": {
     "vscode": "^1.107.0"
@@ -48,6 +48,11 @@
         "command": "one-ai.sendToChat",
         "title": "Send to one-ai Chat",
         "category": "OneAI"
+      },
+      {
+        "command": "one-ai.generateDocComment",
+        "title": "Generate one-ai doc comment",
+        "category": "OneAI"
       }
     ],
     "menus": {
@@ -55,6 +60,11 @@
         {
           "command": "one-ai.sendToChat",
           "when": "editorTextFocus && editorHasSelection",
+          "group": "one-ai"
+        },
+        {
+          "command": "one-ai.generateDocComment",
+          "when": "editorLangId == bsl",
           "group": "one-ai"
         }
       ]
