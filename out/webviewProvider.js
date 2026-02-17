@@ -49,10 +49,13 @@ class ChatPanel {
     }
     async resolveWebviewView(webviewView, context, _token) {
         this.view = webviewView;
+        const scriptPath = vscode.Uri.joinPath(this.context.extensionUri, 'out', 'webview', 'main.js');
+        const scriptUri = webviewView.webview.asWebviewUri(scriptPath);
         webviewView.webview.options = {
-            enableScripts: true
+            enableScripts: true,
+            localResourceRoots: [this.context.extensionUri]
         };
-        webviewView.webview.html = this.getWebviewContent();
+        webviewView.webview.html = this.getWebviewContent(scriptUri, webviewView.webview);
         // Initialize connection status
         const connectionStatus = await this.chatService.initializeConnection();
         if (this.view) {
@@ -107,12 +110,13 @@ class ChatPanel {
             }
         });
     }
-    getWebviewContent() {
+    getWebviewContent(scriptUri, webview) {
         return `
 			<!DOCTYPE html>
 			<html lang="en">
 			<head>
 				<meta charset="UTF-8">
+				<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource};">
 				<meta name="viewport" content="width=device-width, initial-scale=1.0">
 				<title>Chat Panel</title>
 				<style>
@@ -278,6 +282,16 @@ class ChatPanel {
 						border-top: 1px solid var(--vscode-panel-border);
 						background-color: var(--vscode-panel-background);
 					}
+					.selection-context {
+						font-size: 12px;
+						color: var(--vscode-panelTitle-inactiveForeground);
+						padding: 4px 8px;
+						background-color: var(--vscode-editorWidget-background);
+						border: 1px solid var(--vscode-input-border);
+						border-bottom: none;
+						border-radius: 4px 4px 0 0;
+						margin-bottom: -2px;
+					}
 					#message-input {
 						flex: 1;
 						padding: 8px;
@@ -334,338 +348,13 @@ class ChatPanel {
 				</div>
 				<div id="chat-history"></div>
 				<div class="input-container">
+					<div id="selection-context" class="selection-context" style="display: none;"></div>
 					<textarea id="message-input" placeholder="Type your message here..."></textarea>
 					<div class="button-container">
 						<button id="send-button">Send</button>
 					</div>
 				</div>
-				<script>
-					const vscode = acquireVsCodeApi();
-					const chatHistory = document.getElementById('chat-history');
-					const messageInput = document.getElementById('message-input');
-					const sendButton = document.getElementById('send-button');
-					const newChatButton = document.getElementById('new-chat-button');
-					const deleteChatButton = document.getElementById('delete-chat-button');
-					const saveAllChatsButton = document.getElementById('save-all-chats-button');
-					const loadAllChatsButton = document.getElementById('load-all-chats-button');
-					const saveCurrentChatButton = document.getElementById('save-current-chat-button');
-					const loadCurrentChatButton = document.getElementById('load-current-chat-button');
-					const deleteAllChatsButton = document.getElementById('delete-all-chats-button');
-					const connectionButton = document.getElementById('connection-button');
-					const chatSelector = document.getElementById('chat-selector');
-					const chatMenuButton = document.getElementById('chat-menu-button');
-					const dropdownContent = document.getElementById('dropdown-content');
-					const connectionIndicator = document.getElementById('connection-indicator');
-					const connectionText = document.getElementById('connection-text');
-
-					// Initialize with default chat
-					let currentChatId = 'default';
-					let isConnected = false;
-
-					// Function to add a message to the chat history
-					function addMessage(text, isUser) {
-						const messageElement = document.createElement('div');
-						messageElement.classList.add('message');
-						messageElement.classList.add(isUser ? 'user-message' : 'bot-message');
-						messageElement.textContent = text;
-						chatHistory.appendChild(messageElement);
-						chatHistory.scrollTop = chatHistory.scrollHeight;
-					}
-
-					// Function to clear chat history
-					function clearChatHistory() {
-						chatHistory.innerHTML = '';
-					}
-
-					// Function to update chat selector with new chat list
-					function updateChatSelector(chatList) {
-						// Clear existing options except the default one
-						chatSelector.innerHTML = '';
-
-						// Add all chats from the list
-						chatList.forEach(chat => {
-							const option = document.createElement('option');
-							option.value = chat.id;
-							option.textContent = chat.name;
-							chatSelector.appendChild(option);
-						});
-
-						// Set the current selection
-						chatSelector.value = currentChatId;
-					}
-
-					// Function to create a new chat
-					function createNewChat() {
-						const newChatId = 'chat_' + Date.now();
-						const chatName = 'Chat ' + (chatSelector.options.length + 1);
-						const option = document.createElement('option');
-						option.value = newChatId;
-						option.textContent = chatName;
-						chatSelector.appendChild(option);
-						chatSelector.value = newChatId;
-						currentChatId = newChatId;
-						clearChatHistory();
-
-						// Notify extension about the new chat
-						vscode.postMessage({
-							command: 'newChat',
-							chatId: newChatId,
-							chatName: chatName
-						});
-
-						// Close dropdown after action
-						dropdownContent.classList.remove('show');
-
-						// Focus the input field after creating a new chat
-						messageInput.focus();
-					}
-
-					// Function to delete current chat
-					function deleteCurrentChat() {
-						if (currentChatId === 'default') {
-							// Don't allow deletion of default chat
-							alert('Cannot delete the default chat.');
-							return;
-						}
-
-						// Notify extension about the chat deletion
-						vscode.postMessage({
-							command: 'confirmDeleteChat',
-							chatId: currentChatId
-						});
-
-						// Close dropdown after action
-						dropdownContent.classList.remove('show');
-					}
-
-					// Function to save all chats to file
-					function saveAllChatsToFile() {
-						vscode.postMessage({
-							command: 'saveChatToFile'
-						});
-
-						// Close dropdown after action
-						dropdownContent.classList.remove('show');
-					}
-
-					// Function to load all chats from file
-					function loadAllChatsFromFile() {
-						vscode.postMessage({
-							command: 'loadChatFromFile'
-						});
-
-						// Close dropdown after action
-						dropdownContent.classList.remove('show');
-					}
-
-					// Function to save current chat to file
-					function saveCurrentChatToFile() {
-						vscode.postMessage({
-							command: 'saveCurrentChatToFile',
-							chatId: currentChatId
-						});
-
-						// Close dropdown after action
-						dropdownContent.classList.remove('show');
-					}
-
-					// Function to load current chat from file
-					function loadCurrentChatFromFile() {
-						vscode.postMessage({
-							command: 'loadCurrentChatFromFile'
-						});
-
-						// Close dropdown after action
-						dropdownContent.classList.remove('show');
-					}
-
-					// Function to delete all chats
-					function deleteAllChats() {
-						vscode.postMessage({
-							command: 'deleteAllChats'
-						});
-
-						// Close dropdown after action
-						dropdownContent.classList.remove('show');
-					}
-
-					// Function to toggle connection
-					function toggleConnection() {
-						vscode.postMessage({
-							command: 'toggleConnection'
-						});
-
-						// Close dropdown after action
-						dropdownContent.classList.remove('show');
-					}
-
-					// Send message function
-					function sendMessage() {
-						const text = messageInput.value.trim();
-						if (text) {
-							// Add user's message to chat
-							addMessage(text, true);
-
-							// Send message to extension
-							vscode.postMessage({
-								command: 'sendMessage',
-								chatId: currentChatId,
-								text: text
-							});
-
-							// Clear input
-							messageInput.value = '';
-							// Reset textarea height
-							messageInput.style.height = 'auto';
-						}
-					}
-
-					// Event listener for send button
-					sendButton.addEventListener('click', sendMessage);
-
-					// Event listener for new chat button
-					newChatButton.addEventListener('click', createNewChat);
-
-					// Event listener for delete chat button
-					deleteChatButton.addEventListener('click', deleteCurrentChat);
-
-					// Event listener for save all chats button
-					saveAllChatsButton.addEventListener('click', saveAllChatsToFile);
-
-					// Event listener for load all chats button
-					loadAllChatsButton.addEventListener('click', loadAllChatsFromFile);
-
-					// Event listener for save current chat button
-					saveCurrentChatButton.addEventListener('click', saveCurrentChatToFile);
-
-					// Event listener for load current chat button
-					loadCurrentChatButton.addEventListener('click', loadCurrentChatFromFile);
-
-					// Event listener for delete all chats button
-					deleteAllChatsButton.addEventListener('click', deleteAllChats);
-
-					// Event listener for connection button
-					connectionButton.addEventListener('click', toggleConnection);
-
-					// Event listener for chat selector
-					chatSelector.addEventListener('change', function() {
-						currentChatId = this.value;
-						vscode.postMessage({
-							command: 'switchChat',
-							chatId: currentChatId
-						});
-					});
-
-					// Toggle dropdown visibility when menu button is clicked
-					chatMenuButton.addEventListener('click', function() {
-						dropdownContent.classList.toggle('show');
-					});
-
-					// Close dropdown when clicking outside
-					window.addEventListener('click', function(event) {
-						if (!event.target.matches('#chat-menu-button')) {
-							const dropdowns = document.getElementsByClassName('dropdown-content');
-							for (let i = 0; i < dropdowns.length; i++) {
-								const openDropdown = dropdowns[i];
-								if (openDropdown.classList.contains('show')) {
-									openDropdown.classList.remove('show');
-								}
-							}
-						}
-					});
-
-					// Event listener for Enter key (to send message) and Shift+Enter (for new line)
-					messageInput.addEventListener('keydown', (event) => {
-						if (event.key === 'Enter' && !event.shiftKey) {
-							event.preventDefault(); // Prevent new line
-							sendMessage();
-						}
-						// Shift+Enter adds a new line
-					});
-
-					// Auto-resize textarea as user types
-					messageInput.addEventListener('input', function() {
-						this.style.height = 'auto';
-						this.style.height = Math.min(this.scrollHeight, 200) + 'px';
-					});
-
-					// Function to insert text into the input field
-					function insertTextToInput(text) {
-						const input = document.getElementById('message-input');
-						if (input) {
-							// Get current selection/cursor position
-							const start = input.selectionStart || input.value.length;
-							const end = input.selectionEnd || input.value.length;
-							
-							// Insert the text at the cursor position
-							const before = input.value.substring(0, start);
-							const after = input.value.substring(end);
-							
-							input.value = before + text + after;
-							
-							// Set cursor position after the inserted text
-							const newCursorPos = start + text.length;
-							input.setSelectionRange(newCursorPos, newCursorPos);
-							
-							// Auto-resize the textarea
-							input.style.height = 'auto';
-							input.style.height = Math.min(input.scrollHeight, 200) + 'px';
-							
-							// Focus the input field
-							input.focus();
-						}
-					}
-					
-					// Listen for messages from the extension
-					window.addEventListener('message', event => {
-						const message = event.data;
-						switch (message.command) {
-							case 'displayResponse':
-								addMessage(message.text, false);
-								break;
-							case 'loadChatHistory':
-								clearChatHistory();
-								if (message.history && message.history.length > 0) {
-									message.history.forEach(msg => {
-										addMessage(msg.text, msg.isUser);
-									});
-								}
-								break;
-							case 'updateChatList':
-								updateChatSelector(message.chats);
-								break;
-							case 'switchChat':
-								chatSelector.value = message.chatId;
-								currentChatId = message.chatId;
-								break;
-							case 'updateConnectionStatus':
-								isConnected = message.isConnected;
-								connectionIndicator.className = 'connection-indicator';
-								if (isConnected) {
-									connectionIndicator.classList.add('connected');
-									connectionButton.textContent = 'Disconnect';
-									connectionText.textContent = 'Connected';
-								} else {
-									connectionIndicator.classList.add('disconnected');
-									connectionButton.textContent = 'Connect';
-									connectionText.textContent = 'Disconnected';
-								}
-								break;
-							case 'insertTextToInput':
-								insertTextToInput(message.text);
-								break;
-						}
-					});
-
-					// Initialize connection status after a short delay to show "Connecting..."
-					setTimeout(() => {
-						if (!isConnected) {
-							connectionText.textContent = 'Disconnected';
-							connectionIndicator.className = 'connection-indicator disconnected';
-							connectionButton.textContent = 'Connect';
-						}
-					}, 2000);
-				</script>
+                <script src="${scriptUri}"></script>
 			</body>
 			</html>
 	`;
@@ -1127,6 +816,24 @@ class ChatPanel {
             this.view.webview.postMessage({
                 command: 'insertTextToInput',
                 text: text
+            });
+        }
+    }
+    handleSelectionChange(event) {
+        const selection = event.selections[0];
+        if (this.view) {
+            if (!selection || selection.isEmpty) {
+                this.view.webview.postMessage({ command: 'clearSelectionContext' });
+                return;
+            }
+            const text = event.textEditor.document.getText(selection);
+            const startLine = selection.start.line + 1;
+            const endLine = selection.end.line + 1;
+            const lineInfo = startLine === endLine ? `Line ${startLine}` : `Lines ${startLine}-${endLine}`;
+            this.view.webview.postMessage({
+                command: 'updateSelectionContext',
+                text: text,
+                lineInfo: lineInfo
             });
         }
     }

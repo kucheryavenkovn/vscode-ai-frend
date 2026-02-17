@@ -35,56 +35,41 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.RoutineExtractor = void 0;
 const vscode = __importStar(require("vscode"));
-/**
- * Утилита для извлечения процедур и функций 1С из текстового документа.
- */
 class RoutineExtractor {
-    // Паттерны для 1С (регистронезависимые)
     static ROUTINE_DECLARATION = /^\s*(Процедура|Procedure|Функция|Function)/i;
-    static EXECUTION_DIRECTIVE_PATTERN = /^\s*&/; // Инструкция исполнения (например, &НаСервере)
+    static EXECUTION_DIRECTIVE_PATTERN = /^\s*&/;
     static END_PATTERN = /^\s*(КонецПроцедуры|EndProcedure|КонецФункции|EndFunction)/i;
-    static COMMENT_PATTERN = /^\s*\/\//; // Комментарий 1С
-    /**
-     * Извлекает контекст процедуры или функции, в которой находится курсор.
-     * @param document Текущий текстовый документ.
-     * @param position Позиция курсора.
-     * @returns Объект RoutineContext или null, если процедура/функция не найдена.
-     */
+    static COMMENT_PATTERN = /^\s*\/\//;
     static extract(document, position) {
-        // 1. Найти диапазон самой процедуры (от Процедура до КонецПроцедуры) для отправки в сервис
         let startLine = position.line;
         let endLine = position.line;
-        // Ищем строку объявления процедуры/функции вверх от позиции курсора
         while (startLine >= 0) {
             const lineText = document.lineAt(startLine).text;
             if (this.ROUTINE_DECLARATION.test(lineText)) {
-                // Нашли объявление нашей процедуры/функции
                 break;
             }
             if (this.END_PATTERN.test(lineText) && startLine !== position.line) {
-                // Мы уперлись в конец другой процедуры/функции
                 return null;
             }
             startLine--;
         }
-        if (startLine < 0)
-            return null; // Не удалось найти объявление
+        if (startLine < 0) {
+            return null;
+        }
         const routineDeclarationLine = startLine;
-        // Ищем конец процедуры/функции вниз от объявления
         endLine = routineDeclarationLine;
         while (endLine < document.lineCount) {
             const lineText = document.lineAt(endLine).text;
-            if (this.END_PATTERN.test(lineText))
+            if (this.END_PATTERN.test(lineText)) {
                 break;
+            }
             endLine++;
         }
-        if (endLine >= document.lineCount)
-            return null; // Не удалось найти конец
-        // Диапазон процедуры для отправки в AI
+        if (endLine >= document.lineCount) {
+            return null;
+        }
         const routineBodyRangeForAI = new vscode.Range(new vscode.Position(routineDeclarationLine, 0), new vscode.Position(endLine, document.lineAt(endLine).text.length));
-        // 2. Определить место вставки/замены (над Процедурой или над &....)
         let insertPosition;
-        // Проверим, есть ли директива выполнения (&) перед объявлением процедуры
         let executionDirectiveLine = -1;
         for (let i = routineDeclarationLine - 1; i >= 0; i--) {
             const lineText = document.lineAt(i).text;
@@ -92,18 +77,12 @@ class RoutineExtractor {
                 executionDirectiveLine = i;
                 break;
             }
-            // Если встречаем другую процедуру или конец процедуры, останавливаемся
             if (this.ROUTINE_DECLARATION.test(lineText) || this.END_PATTERN.test(lineText)) {
                 break;
             }
         }
-        // 3. Определить диапазон удаляемого текущего комментария
         let existingCommentRange = undefined;
-        // Проверим строки выше объявления процедуры на наличие комментариев
-        // Если есть директива &, ищем комментарии над ней
-        // Если нет директивы, ищем комментарии над объявлением
         const searchStartLine = executionDirectiveLine !== -1 ? executionDirectiveLine : routineDeclarationLine;
-        // Ищем последовательные строки комментариев и пустых строк выше точки вставки
         let commentStartLine = searchStartLine;
         let foundComment = false;
         for (let i = searchStartLine - 1; i >= 0; i--) {
@@ -113,29 +92,23 @@ class RoutineExtractor {
             if (isEmpty || isComment) {
                 commentStartLine = i;
                 if (isComment) {
-                    foundComment = true; // Зафиксировать, что мы действительно нашли комментарий, а не просто пустую строку
+                    foundComment = true;
                 }
             }
             else {
-                // Нашли "твердую" границу - другую строку кода
                 break;
             }
         }
-        // Если есть комментарии (а не просто пустые строки), определяем диапазон
         if (foundComment && commentStartLine < searchStartLine) {
             existingCommentRange = new vscode.Range(new vscode.Position(commentStartLine, 0), new vscode.Position(searchStartLine, 0));
         }
-        // 4. Скорректировать место вставки/замены на диапазон удаляемого текущего комментария
         if (existingCommentRange) {
-            // Если есть существующий комментарий, вставляем туда (замена)
             insertPosition = new vscode.Position(commentStartLine, 0);
         }
         else {
-            // Если нет существующего комментария, вставляем перед директивой или перед объявлением
             const insertionLine = executionDirectiveLine !== -1 ? executionDirectiveLine : routineDeclarationLine;
             insertPosition = new vscode.Position(insertionLine, 0);
         }
-        // Возвращаем контекст
         return {
             fullText: document.getText(routineBodyRangeForAI),
             bodyRange: routineBodyRangeForAI,

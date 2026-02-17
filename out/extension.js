@@ -47,19 +47,13 @@ async function callAiServiceForDocumentation(prompt) {
             throw new Error('Missing token in .vscode/settings.json');
         }
         const connector = new OneCAiConnector_1.OneCAiConnector(cfg.token, cfg.base_url || 'https://code.1c.ai', cfg.timeout || 30, cfg.debug || false);
-        // Start a temporary conversation for this request
         const conversationId = await connector.start_conversation();
-        // Ask the question and get the response
         let response = '';
         await connector.ask_question(conversationId, prompt, (partialText) => {
             response = partialText;
         });
-        // Clean up the response to remove any markdown formatting
-        // Remove triple backticks and language specifiers if present
-        response = response.replace(/```[\s\S]*?\n/, ''); // Remove opening backticks with possible language specifier
-        response = response.replace(/```\s*$/, ''); // Remove closing backticks
-        // Just return the clean response without automatic formatting
-        // The formatting will be handled in the calling function
+        response = response.replace(/```[\s\S]*?\n/, '');
+        response = response.replace(/```\s*$/, '');
         response = response.trim();
         return response;
     }
@@ -70,21 +64,20 @@ async function callAiServiceForDocumentation(prompt) {
 }
 function activate(context) {
     console.log('Congratulations, your extension "one-ai" is now active!');
-    // Register the chat panel command
     const chatPanel = new webviewProvider_1.ChatPanel(context);
     context.subscriptions.push(vscode.window.registerWebviewViewProvider(webviewProvider_1.ChatPanel.viewType, chatPanel));
-    // Register the send to chat command
+    context.subscriptions.push(vscode.window.onDidChangeTextEditorSelection(event => {
+        chatPanel.handleSelectionChange(event);
+    }));
     const sendToChatCommand = vscode.commands.registerCommand('one-ai.sendToChat', () => {
         const editor = vscode.window.activeTextEditor;
         if (editor) {
             const selection = editor.selection;
             const text = editor.document.getText(selection);
-            // Send the selected text to the chat panel
             chatPanel.sendSelectedTextToChat(text);
         }
     });
     context.subscriptions.push(sendToChatCommand);
-    // Register generate docs command
     let generateDocCommand = vscode.commands.registerCommand('one-ai.generateDocComment', async () => {
         const editor = vscode.window.activeTextEditor;
         if (!editor)
@@ -108,47 +101,34 @@ function activate(context) {
                 Код:\n${routine.fullText}`;
                 const aiResponse = await callAiServiceForDocumentation(prompt);
                 if (aiResponse) {
-                    // Форматируем ответ для вставки как комментарий 1С
-                    // Убираем лишние переносы строк в начале и конце
                     let formattedResponse = aiResponse.trim();
-                    // Разбиваем на строки и обрабатываем каждую
                     const lines = formattedResponse.split('\n');
                     const formattedLines = lines.map(line => {
                         const trimmedLine = line.trim();
                         if (trimmedLine === '') {
-                            return '//'; // Для пустых строк просто "//"
+                            return '//';
                         }
                         else if (trimmedLine.startsWith('//')) {
-                            // Если строка уже начинается с комментария, оставляем как есть
                             return trimmedLine;
                         }
                         else {
-                            // Иначе добавляем префикс "// "
                             return '// ' + trimmedLine;
                         }
                     });
-                    formattedResponse = formattedLines.join('\n') + '\n'; // Добавляем один перевод строки в конце
+                    formattedResponse = formattedLines.join('\n') + '\n';
                     const snippet = new vscode.SnippetString(formattedResponse);
-                    // Используем новую логику: если есть существующий комментарий, заменяем его,
-                    // иначе вставляем в позицию для вставки
                     if (routine.existingCommentRange) {
-                        // Заменяем существующий комментарий
                         await editor.insertSnippet(snippet, routine.existingCommentRange);
                     }
                     else {
-                        // Проверяем, если вставка происходит сразу после любой непустой строки,
-                        // добавляем пустую строку перед комментарием для разделения
                         const insertPos = routine.documentationInsertPosition;
                         let finalSnippet = snippet;
                         if (insertPos.line > 0) {
                             const previousLine = document.lineAt(insertPos.line - 1);
-                            // Проверяем, является ли предыдущая строка непустой (содержит не только пробельные символы)
                             if (previousLine.text.trim() !== '') {
-                                // Если предыдущая строка непустая, добавляем пустую строку перед комментарием
                                 finalSnippet = new vscode.SnippetString('\n' + formattedResponse);
                             }
                         }
-                        // Вставляем в новую позицию
                         await editor.insertSnippet(finalSnippet, routine.documentationInsertPosition);
                     }
                 }

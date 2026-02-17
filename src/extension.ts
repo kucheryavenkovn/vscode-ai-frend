@@ -46,6 +46,12 @@ export function activate(context: vscode.ExtensionContext) {
 		vscode.window.registerWebviewViewProvider(ChatPanel.viewType, chatPanel)
 	);
 
+	context.subscriptions.push(
+		vscode.window.onDidChangeTextEditorSelection(event => {
+            chatPanel.handleSelectionChange(event);
+        })
+	);
+
 	const sendToChatCommand = vscode.commands.registerCommand('one-ai.sendToChat', () => {
 		const editor = vscode.window.activeTextEditor;
 		if (editor) {
