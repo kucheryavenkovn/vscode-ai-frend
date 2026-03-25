@@ -49,13 +49,11 @@ class ChatPanel {
     }
     async resolveWebviewView(webviewView, context, _token) {
         this.view = webviewView;
-        const scriptPath = vscode.Uri.joinPath(this.context.extensionUri, 'out', 'webview', 'main.js');
-        const scriptUri = webviewView.webview.asWebviewUri(scriptPath);
         webviewView.webview.options = {
             enableScripts: true,
-            localResourceRoots: [this.context.extensionUri]
+            localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri)]
         };
-        webviewView.webview.html = this.getWebviewContent(scriptUri, webviewView.webview);
+        webviewView.webview.html = this.getWebviewContent(webviewView.webview);
         // Initialize connection status
         const connectionStatus = await this.chatService.initializeConnection();
         if (this.view) {
@@ -107,18 +105,27 @@ class ChatPanel {
                 case 'toggleConnection':
                     this.handleToggleConnection();
                     return;
+                case 'stopGeneration':
+                    this.handleStopGeneration();
+                    return;
+                case 'saveChatAsMarkdown':
+                    this.handleSaveChatAsMarkdown(message.chatId);
+                    return;
             }
         });
     }
-    getWebviewContent(scriptUri, webview) {
+    getWebviewContent(webview) {
+        const markedUri = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'node_modules', 'marked', 'lib', 'marked.umd.js'));
+        const nonce = getNonce();
         return `
 			<!DOCTYPE html>
 			<html lang="en">
 			<head>
 				<meta charset="UTF-8">
-				<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource};">
 				<meta name="viewport" content="width=device-width, initial-scale=1.0">
+				<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline';">
 				<title>Chat Panel</title>
+				<script nonce="${nonce}" src="${markedUri}"></script>
 				<style>
 					:root {
 						--vscode-input-background: var(--vscode-input-background, #3c3c3c);
@@ -262,26 +269,80 @@ class ChatPanel {
 					}
 					.message {
 						margin-bottom: 10px;
-						padding: 5px;
+						padding: 8px 12px;
 						border-radius: 5px;
-						white-space: pre-wrap; /* Preserves whitespace and newlines */
 						color: var(--vscode-foreground);
+						line-height: 1.5;
 					}
 					.user-message {
 						background-color: var(--vscode-editorWidget-background);
 						margin-left: 20%;
+						white-space: pre-wrap;
 					}
 					.bot-message {
 						background-color: var(--vscode-editorWidget-background);
 						margin-right: 20%;
 					}
-					.input-container {
-						display: flex;
-						padding: 10px;
-						flex-direction: column;
-						border-top: 1px solid var(--vscode-panel-border);
-						background-color: var(--vscode-panel-background);
+					.bot-message h1, .bot-message h2, .bot-message h3 {
+						margin: 12px 0 8px 0;
+						font-weight: 600;
 					}
+					.bot-message h1 { font-size: 1.25em; }
+					.bot-message h2 { font-size: 1.1em; }
+					.bot-message h3 { font-size: 1.05em; }
+					.bot-message ul, .bot-message ol {
+						margin: 8px 0;
+						padding-left: 24px;
+					}
+					.bot-message li { margin: 4px 0; }
+					.bot-message code {
+						background: var(--vscode-textBlockQuote-background, rgba(128,128,128,0.2));
+						padding: 2px 6px;
+						border-radius: 4px;
+						font-family: var(--vscode-editor-font-family);
+						font-size: 0.9em;
+					}
+					.bot-message pre {
+						margin: 10px 0;
+						padding: 12px;
+						overflow-x: auto;
+						border-radius: 4px;
+						background: var(--vscode-textBlockQuote-background, rgba(128,128,128,0.15));
+						position: relative;
+					}
+					.bot-message pre code {
+						background: none;
+						padding: 0;
+					}
+					.bot-message strong { font-weight: 600; }
+					.bot-message p { margin: 8px 0; }
+					.code-copy-btn {
+						position: absolute;
+						top: 4px;
+						right: 4px;
+						padding: 2px 8px;
+						font-size: 11px;
+						background: var(--vscode-button-background);
+						color: var(--vscode-button-foreground);
+						border: none;
+						border-radius: 3px;
+						cursor: pointer;
+						opacity: 0;
+						transition: opacity 0.2s;
+					}
+					.bot-message pre:hover .code-copy-btn { opacity: 1; }
+					.code-copy-btn:hover { background: var(--vscode-button-hoverBackground); }
+					#stop-button {
+						padding: 8px 15px;
+						background-color: #be1100;
+						color: #fff;
+						border: none;
+						border-radius: 4px;
+						cursor: pointer;
+						display: none;
+						margin-left: 8px;
+					}
+					#stop-button:hover { background-color: #dc3545; }
 					.selection-context {
 						font-size: 12px;
 						color: var(--vscode-panelTitle-inactiveForeground);
@@ -290,7 +351,14 @@ class ChatPanel {
 						border: 1px solid var(--vscode-input-border);
 						border-bottom: none;
 						border-radius: 4px 4px 0 0;
-						margin-bottom: -2px;
+						display: none;
+					}
+					.input-container {
+						display: flex;
+						padding: 10px;
+						flex-direction: column;
+						border-top: 1px solid var(--vscode-panel-border);
+						background-color: var(--vscode-panel-background);
 					}
 					#message-input {
 						flex: 1;
@@ -342,19 +410,444 @@ class ChatPanel {
 								<button class="load-current-chat-button" id="load-current-chat-button">Load Current Chat</button>
 								<button class="delete-all-chats-button" id="delete-all-chats-button">Delete All Chats</button>
 								<button class="delete-chat-button" id="delete-chat-button">Delete Current Chat</button>
+								<button id="save-md-button">Save as Markdown</button>
 							</div>
 						</div>
 					</div>
 				</div>
 				<div id="chat-history"></div>
 				<div class="input-container">
-					<div id="selection-context" class="selection-context" style="display: none;"></div>
+					<div class="selection-context" id="selection-context"></div>
 					<textarea id="message-input" placeholder="Type your message here..."></textarea>
 					<div class="button-container">
 						<button id="send-button">Send</button>
+						<button id="stop-button">Stop</button>
 					</div>
 				</div>
-                <script src="${scriptUri}"></script>
+				<script nonce="${nonce}">
+					const vscode = acquireVsCodeApi();
+					const chatHistory = document.getElementById('chat-history');
+					const messageInput = document.getElementById('message-input');
+					const sendButton = document.getElementById('send-button');
+					const newChatButton = document.getElementById('new-chat-button');
+					const deleteChatButton = document.getElementById('delete-chat-button');
+					const saveAllChatsButton = document.getElementById('save-all-chats-button');
+					const loadAllChatsButton = document.getElementById('load-all-chats-button');
+					const saveCurrentChatButton = document.getElementById('save-current-chat-button');
+					const loadCurrentChatButton = document.getElementById('load-current-chat-button');
+					const deleteAllChatsButton = document.getElementById('delete-all-chats-button');
+					const connectionButton = document.getElementById('connection-button');
+					const chatSelector = document.getElementById('chat-selector');
+					const chatMenuButton = document.getElementById('chat-menu-button');
+					const dropdownContent = document.getElementById('dropdown-content');
+					const connectionIndicator = document.getElementById('connection-indicator');
+					const connectionText = document.getElementById('connection-text');
+					const selectionContext = document.getElementById('selection-context');
+
+					let selectionContextText = '';
+					let currentChatId = 'default';
+					let isConnected = false;
+
+					const stopButton = document.getElementById('stop-button');
+					const saveMdButton = document.getElementById('save-md-button');
+					let isGenerating = false;
+
+					// Render Markdown for bot messages (using marked library)
+					function renderMarkdown(text) {
+						if (!text || typeof text !== 'string') return '';
+						if (typeof marked !== 'undefined') {
+							return marked.parse(text, { gfm: true, breaks: true });
+						}
+						return text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\\n/g, '<br>');
+					}
+
+					// Add copy buttons to all <pre> blocks inside an element
+					function addCopyButtons(container) {
+						const pres = container.querySelectorAll('pre');
+						pres.forEach(function(pre) {
+							if (pre.querySelector('.code-copy-btn')) return;
+							const btn = document.createElement('button');
+							btn.className = 'code-copy-btn';
+							btn.textContent = 'Copy';
+							btn.addEventListener('click', function() {
+								const code = pre.querySelector('code');
+								const text = code ? code.textContent : pre.textContent;
+								navigator.clipboard.writeText(text).then(function() {
+									btn.textContent = 'Copied!';
+									setTimeout(function() { btn.textContent = 'Copy'; }, 1500);
+								});
+							});
+							pre.appendChild(btn);
+						});
+					}
+
+					// Show/hide stop button based on generation state
+					function setGenerating(val) {
+						isGenerating = val;
+						stopButton.style.display = val ? 'inline-block' : 'none';
+						sendButton.disabled = val;
+					}
+
+					// Function to add a message to the chat history
+					function addMessage(text, isUser) {
+						const messageElement = document.createElement('div');
+						messageElement.classList.add('message');
+						messageElement.classList.add(isUser ? 'user-message' : 'bot-message');
+						if (isUser) {
+							messageElement.textContent = text;
+						} else {
+							messageElement.innerHTML = renderMarkdown(text);
+							addCopyButtons(messageElement);
+						}
+						chatHistory.appendChild(messageElement);
+						chatHistory.scrollTop = chatHistory.scrollHeight;
+					}
+
+					// Function to clear chat history
+					function clearChatHistory() {
+						chatHistory.innerHTML = '';
+					}
+
+					// Function to update chat selector with new chat list
+					function updateChatSelector(chatList) {
+						// Clear existing options except the default one
+						chatSelector.innerHTML = '';
+
+						// Add all chats from the list
+						chatList.forEach(chat => {
+							const option = document.createElement('option');
+							option.value = chat.id;
+							option.textContent = chat.name;
+							chatSelector.appendChild(option);
+						});
+
+						// Set the current selection
+						chatSelector.value = currentChatId;
+					}
+
+					// Function to create a new chat
+					function createNewChat() {
+						const newChatId = 'chat_' + Date.now();
+						const chatName = 'Chat ' + (chatSelector.options.length + 1);
+						const option = document.createElement('option');
+						option.value = newChatId;
+						option.textContent = chatName;
+						chatSelector.appendChild(option);
+						chatSelector.value = newChatId;
+						currentChatId = newChatId;
+						clearChatHistory();
+
+						// Notify extension about the new chat
+						vscode.postMessage({
+							command: 'newChat',
+							chatId: newChatId,
+							chatName: chatName
+						});
+
+						// Close dropdown after action
+						dropdownContent.classList.remove('show');
+
+						// Focus the input field after creating a new chat
+						messageInput.focus();
+					}
+
+					// Function to delete current chat
+					function deleteCurrentChat() {
+						if (currentChatId === 'default') {
+							// Don't allow deletion of default chat
+							alert('Cannot delete the default chat.');
+							return;
+						}
+
+						// Notify extension about the chat deletion
+						vscode.postMessage({
+							command: 'confirmDeleteChat',
+							chatId: currentChatId
+						});
+
+						// Close dropdown after action
+						dropdownContent.classList.remove('show');
+					}
+
+					// Function to save all chats to file
+					function saveAllChatsToFile() {
+						vscode.postMessage({
+							command: 'saveChatToFile'
+						});
+
+						// Close dropdown after action
+						dropdownContent.classList.remove('show');
+					}
+
+					// Function to load all chats from file
+					function loadAllChatsFromFile() {
+						vscode.postMessage({
+							command: 'loadChatFromFile'
+						});
+
+						// Close dropdown after action
+						dropdownContent.classList.remove('show');
+					}
+
+					// Function to save current chat to file
+					function saveCurrentChatToFile() {
+						vscode.postMessage({
+							command: 'saveCurrentChatToFile',
+							chatId: currentChatId
+						});
+
+						// Close dropdown after action
+						dropdownContent.classList.remove('show');
+					}
+
+					// Function to load current chat from file
+					function loadCurrentChatFromFile() {
+						vscode.postMessage({
+							command: 'loadCurrentChatFromFile'
+						});
+
+						// Close dropdown after action
+						dropdownContent.classList.remove('show');
+					}
+
+					// Function to delete all chats
+					function deleteAllChats() {
+						vscode.postMessage({
+							command: 'deleteAllChats'
+						});
+
+						// Close dropdown after action
+						dropdownContent.classList.remove('show');
+					}
+
+					// Function to toggle connection
+					function toggleConnection() {
+						vscode.postMessage({
+							command: 'toggleConnection'
+						});
+
+						// Close dropdown after action
+						dropdownContent.classList.remove('show');
+					}
+
+					// Send message function
+					function sendMessage() {
+						const userInput = messageInput.value;
+						let messageToSend = userInput;
+
+						if (selectionContextText) {
+							const codeBlock = '\`\`\`\\n' + selectionContextText + '\\n\`\`\`';
+							messageToSend = userInput.trim() ? (codeBlock + '\\n\\n' + userInput) : codeBlock;
+						}
+
+						const text = messageToSend.trim();
+						if (text && !isGenerating) {
+							addMessage(text, true);
+							setGenerating(true);
+
+							vscode.postMessage({
+								command: 'sendMessage',
+								chatId: currentChatId,
+								text: text
+							});
+
+							messageInput.value = '';
+							messageInput.style.height = 'auto';
+							selectionContext.textContent = '';
+							selectionContext.style.display = 'none';
+							selectionContextText = '';
+						}
+					}
+
+					// Stop generation
+					stopButton.addEventListener('click', function() {
+						vscode.postMessage({ command: 'stopGeneration' });
+						setGenerating(false);
+					});
+
+					// Save chat as Markdown
+					saveMdButton.addEventListener('click', function() {
+						vscode.postMessage({ command: 'saveChatAsMarkdown', chatId: currentChatId });
+						dropdownContent.classList.remove('show');
+					});
+
+					// Event listener for send button
+					sendButton.addEventListener('click', sendMessage);
+
+					// Event listener for new chat button
+					newChatButton.addEventListener('click', createNewChat);
+
+					// Event listener for delete chat button
+					deleteChatButton.addEventListener('click', deleteCurrentChat);
+
+					// Event listener for save all chats button
+					saveAllChatsButton.addEventListener('click', saveAllChatsToFile);
+
+					// Event listener for load all chats button
+					loadAllChatsButton.addEventListener('click', loadAllChatsFromFile);
+
+					// Event listener for save current chat button
+					saveCurrentChatButton.addEventListener('click', saveCurrentChatToFile);
+
+					// Event listener for load current chat button
+					loadCurrentChatButton.addEventListener('click', loadCurrentChatFromFile);
+
+					// Event listener for delete all chats button
+					deleteAllChatsButton.addEventListener('click', deleteAllChats);
+
+					// Event listener for connection button
+					connectionButton.addEventListener('click', toggleConnection);
+
+					// Event listener for chat selector
+					chatSelector.addEventListener('change', function() {
+						currentChatId = this.value;
+						vscode.postMessage({
+							command: 'switchChat',
+							chatId: currentChatId
+						});
+					});
+
+					// Toggle dropdown visibility when menu button is clicked
+					chatMenuButton.addEventListener('click', function() {
+						dropdownContent.classList.toggle('show');
+					});
+
+					// Close dropdown when clicking outside
+					window.addEventListener('click', function(event) {
+						if (!event.target.matches('#chat-menu-button')) {
+							const dropdowns = document.getElementsByClassName('dropdown-content');
+							for (let i = 0; i < dropdowns.length; i++) {
+								const openDropdown = dropdowns[i];
+								if (openDropdown.classList.contains('show')) {
+									openDropdown.classList.remove('show');
+								}
+							}
+						}
+					});
+
+					// Event listener for Enter key (to send message) and Shift+Enter (for new line)
+					messageInput.addEventListener('keydown', (event) => {
+						if (event.key === 'Enter' && !event.shiftKey) {
+							event.preventDefault(); // Prevent new line
+							sendMessage();
+						}
+						// Shift+Enter adds a new line
+					});
+
+					// Auto-resize textarea as user types
+					messageInput.addEventListener('input', function() {
+						this.style.height = 'auto';
+						this.style.height = Math.min(this.scrollHeight, 200) + 'px';
+					});
+
+					// Function to insert text into the input field
+					function insertTextToInput(text) {
+						const input = document.getElementById('message-input');
+						if (input) {
+							// Get current selection/cursor position
+							const start = input.selectionStart || input.value.length;
+							const end = input.selectionEnd || input.value.length;
+							
+							// Insert the text at the cursor position
+							const before = input.value.substring(0, start);
+							const after = input.value.substring(end);
+							
+							input.value = before + text + after;
+							
+							// Set cursor position after the inserted text
+							const newCursorPos = start + text.length;
+							input.setSelectionRange(newCursorPos, newCursorPos);
+							
+							// Auto-resize the textarea
+							input.style.height = 'auto';
+							input.style.height = Math.min(input.scrollHeight, 200) + 'px';
+							
+							// Focus the input field
+							input.focus();
+						}
+					}
+					
+					// Track streaming message element
+					let streamingElement = null;
+
+					// Listen for messages from the extension
+					window.addEventListener('message', event => {
+						const message = event.data;
+						switch (message.command) {
+							case 'streamResponse':
+								// Update or create streaming message element
+								if (!streamingElement) {
+									streamingElement = document.createElement('div');
+									streamingElement.classList.add('message', 'bot-message');
+									chatHistory.appendChild(streamingElement);
+								}
+								streamingElement.innerHTML = renderMarkdown(message.text);
+								chatHistory.scrollTop = chatHistory.scrollHeight;
+								break;
+							case 'displayResponse':
+								// Final response — replace streaming element or create new one
+								if (streamingElement) {
+									streamingElement.innerHTML = renderMarkdown(message.text);
+									addCopyButtons(streamingElement);
+									streamingElement = null;
+								} else {
+									addMessage(message.text, false);
+								}
+								setGenerating(false);
+								break;
+							case 'loadChatHistory':
+								clearChatHistory();
+								if (message.history && message.history.length > 0) {
+									message.history.forEach(msg => {
+										addMessage(msg.text, msg.isUser);
+									});
+								}
+								break;
+							case 'updateChatList':
+								updateChatSelector(message.chats);
+								break;
+							case 'switchChat':
+								chatSelector.value = message.chatId;
+								currentChatId = message.chatId;
+								break;
+							case 'updateConnectionStatus':
+								isConnected = message.isConnected;
+								connectionIndicator.className = 'connection-indicator';
+								if (isConnected) {
+									connectionIndicator.classList.add('connected');
+									connectionButton.textContent = 'Disconnect';
+									connectionText.textContent = 'Connected';
+								} else {
+									connectionIndicator.classList.add('disconnected');
+									connectionButton.textContent = 'Connect';
+									connectionText.textContent = 'Disconnected';
+								}
+								break;
+							case 'insertTextToInput':
+								insertTextToInput(message.text);
+								break;
+							case 'updateSelectionContext':
+								selectionContext.textContent = message.lineInfo;
+								selectionContext.style.display = 'block';
+								selectionContextText = message.text;
+								break;
+							case 'clearSelectionContext':
+								selectionContext.textContent = '';
+								selectionContext.style.display = 'none';
+								selectionContextText = '';
+								break;
+						}
+					});
+
+					// Initialize connection status after a short delay to show "Connecting..."
+					setTimeout(() => {
+						if (!isConnected) {
+							connectionText.textContent = 'Disconnected';
+							connectionIndicator.className = 'connection-indicator disconnected';
+							connectionButton.textContent = 'Connect';
+						}
+					}, 2000);
+				</script>
 			</body>
 			</html>
 	`;
@@ -812,7 +1305,6 @@ class ChatPanel {
     }
     sendSelectedTextToChat(text) {
         if (this.view) {
-            // Send the selected text to the webview to be inserted into the input field
             this.view.webview.postMessage({
                 command: 'insertTextToInput',
                 text: text
@@ -837,6 +1329,44 @@ class ChatPanel {
             });
         }
     }
+    handleStopGeneration() {
+        const status = this.chatService.getConnectionStatus();
+        if (status.connector) {
+            status.connector.abort();
+        }
+    }
+    async handleSaveChatAsMarkdown(chatId) {
+        const chat = this.chatService.getChat(chatId);
+        if (!chat) {
+            vscode.window.showWarningMessage('No chat found to save.');
+            return;
+        }
+        let md = `# ${chat.name}\n\n`;
+        for (const msg of chat.messages) {
+            if (msg.isUser) {
+                md += `## User\n\n${msg.text}\n\n`;
+            }
+            else {
+                md += `## Assistant\n\n${msg.text}\n\n`;
+            }
+        }
+        const uri = await vscode.window.showSaveDialog({
+            filters: { 'Markdown': ['md'] },
+            defaultUri: vscode.Uri.file(`${chat.name.replace(/[^a-zA-Z0-9а-яА-ЯёЁ ]/g, '_')}.md`)
+        });
+        if (uri) {
+            await vscode.workspace.fs.writeFile(uri, Buffer.from(md, 'utf-8'));
+            vscode.window.showInformationMessage(`Chat saved to ${uri.fsPath}`);
+        }
+    }
 }
 exports.ChatPanel = ChatPanel;
+function getNonce() {
+    let text = '';
+    const possible = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    for (let i = 0; i < 32; i++) {
+        text += possible.charAt(Math.floor(Math.random() * possible.length));
+    }
+    return text;
+}
 //# sourceMappingURL=webviewProvider.js.map

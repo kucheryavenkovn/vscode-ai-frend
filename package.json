@@ -8,9 +8,9 @@
     "url": "https://github.com/azheval/azheval"
   },
   "repository": {
-		"type": "git",
-		"url": "https://github.com/azheval/vscode-ai-frend.git"
-	},
+    "type": "git",
+    "url": "https://github.com/azheval/vscode-ai-frend.git"
+  },
   "version": "2.2.0",
   "license": "MIT",
   "engines": {
@@ -21,7 +21,15 @@
   ],
   "activationEvents": [
     "onView:oneai.chatPanel",
-    "onCommand:one-ai.sendToChat"
+    "onCommand:one-ai.sendToChat",
+    "onCommand:one-ai.refactorWithAI",
+    "onCommand:one-ai.reviewCode",
+    "onCommand:one-ai.fixDiagnostics",
+    "onCommand:one-ai.implementTodos",
+    "onCommand:one-ai.generateTests",
+    "onCommand:one-ai.explainModule",
+    "onCommand:one-ai.documentModule",
+    "onCommand:one-ai.renameIdentifiers"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -46,12 +54,52 @@
     "commands": [
       {
         "command": "one-ai.sendToChat",
-        "title": "Send to one-ai Chat",
+        "title": "Send to Chat (with context)",
         "category": "OneAI"
       },
       {
         "command": "one-ai.generateDocComment",
-        "title": "Generate one-ai doc comment",
+        "title": "Generate Doc Comment",
+        "category": "OneAI"
+      },
+      {
+        "command": "one-ai.refactorWithAI",
+        "title": "Refactor with AI",
+        "category": "OneAI"
+      },
+      {
+        "command": "one-ai.reviewCode",
+        "title": "Review Code with AI",
+        "category": "OneAI"
+      },
+      {
+        "command": "one-ai.fixDiagnostics",
+        "title": "Fix All Diagnostics with AI",
+        "category": "OneAI"
+      },
+      {
+        "command": "one-ai.implementTodos",
+        "title": "Implement TODOs with AI",
+        "category": "OneAI"
+      },
+      {
+        "command": "one-ai.generateTests",
+        "title": "Generate Tests for Module",
+        "category": "OneAI"
+      },
+      {
+        "command": "one-ai.explainModule",
+        "title": "Explain Module",
+        "category": "OneAI"
+      },
+      {
+        "command": "one-ai.documentModule",
+        "title": "Document Entire Module",
+        "category": "OneAI"
+      },
+      {
+        "command": "one-ai.renameIdentifiers",
+        "title": "Rename Identifiers with AI",
         "category": "OneAI"
       }
     ],
@@ -59,13 +107,48 @@
       "editor/context": [
         {
           "command": "one-ai.sendToChat",
+          "when": "editorTextFocus",
+          "group": "one-ai@1"
+        },
+        {
+          "command": "one-ai.refactorWithAI",
           "when": "editorTextFocus && editorHasSelection",
-          "group": "one-ai"
+          "group": "one-ai@2"
+        },
+        {
+          "command": "one-ai.reviewCode",
+          "when": "editorTextFocus",
+          "group": "one-ai@3"
         },
         {
           "command": "one-ai.generateDocComment",
           "when": "editorLangId == bsl",
-          "group": "one-ai"
+          "group": "one-ai@4"
+        },
+        {
+          "command": "one-ai.fixDiagnostics",
+          "when": "editorTextFocus",
+          "group": "one-ai-workflows@1"
+        },
+        {
+          "command": "one-ai.implementTodos",
+          "when": "editorTextFocus",
+          "group": "one-ai-workflows@2"
+        },
+        {
+          "command": "one-ai.explainModule",
+          "when": "editorTextFocus",
+          "group": "one-ai-workflows@3"
+        },
+        {
+          "command": "one-ai.documentModule",
+          "when": "editorTextFocus",
+          "group": "one-ai-workflows@4"
+        },
+        {
+          "command": "one-ai.renameIdentifiers",
+          "when": "editorTextFocus",
+          "group": "one-ai-workflows@5"
         }
       ]
     },
@@ -97,13 +180,25 @@
           "type": "boolean",
           "default": false,
           "description": "Enable debug logging for 1C.ai service"
+        },
+        "one-ai.completion.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable AI inline code completion for BSL files"
+        },
+        "one-ai.completion.debounce": {
+          "type": "number",
+          "default": 600,
+          "minimum": 200,
+          "maximum": 3000,
+          "description": "Debounce delay (ms) before sending completion request to API"
         }
       }
     }
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
-    "compile": "node build.js && tsc -p ./",
+    "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "pretest": "npm run compile && npm run lint",
     "lint": "eslint src",
@@ -120,5 +215,8 @@
     "eslint": "^9.39.1",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.48.1"
+  },
+  "dependencies": {
+    "marked": "^17.0.1"
   }
 }

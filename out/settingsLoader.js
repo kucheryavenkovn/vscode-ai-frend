@@ -37,32 +37,39 @@ exports.loadSettings = loadSettings;
 exports.getAutoConnectSetting = getAutoConnectSetting;
 const vscode = __importStar(require("vscode"));
 const path = __importStar(require("path"));
+/**
+ * Load settings: first from VS Code configuration (UI / User & Workspace),
+ * then fallback to .vscode/settings.json in workspace for backwards compatibility.
+ */
 async function loadSettings() {
+    const config = vscode.workspace.getConfiguration('one-ai');
+    const fromConfig = {
+        token: config.get('token')?.trim() || undefined,
+        base_url: config.get('base_url')?.trim() || undefined,
+        timeout: config.get('timeout'),
+        debug: config.get('debug')
+    };
+    if (fromConfig.token) {
+        return fromConfig;
+    }
     try {
         const folders = vscode.workspace.workspaceFolders;
         if (!folders || folders.length === 0) {
-            throw new Error('No workspace folder open');
+            return fromConfig;
         }
         const workspaceRoot = folders[0].uri.fsPath;
         const settingsPath = path.join(workspaceRoot, '.vscode', 'settings.json');
-        let raw;
-        try {
-            raw = (await vscode.workspace.fs.readFile(vscode.Uri.file(settingsPath))).toString();
-        }
-        catch (e) {
-            throw new Error(`Unable to read ${settingsPath}: ${e instanceof Error ? e.message : String(e)}`);
-        }
+        const raw = (await vscode.workspace.fs.readFile(vscode.Uri.file(settingsPath))).toString();
         const obj = JSON.parse(raw);
-        // Expected keys: one-ai.token, one-ai.base_url (with fallbacks to old keys)
         return {
-            token: obj['one-ai.token'] || obj.token,
-            base_url: obj['one-ai.base_url'] || obj.base_url || obj.baseUrl || obj['base_url'],
-            timeout: obj['one-ai.timeout'] || obj.timeout,
-            debug: obj['one-ai.debug'] || obj.debug
+            token: obj['one-ai.token'] || obj.token || fromConfig.token,
+            base_url: obj['one-ai.base_url'] || obj.base_url || obj.baseUrl || obj['base_url'] || fromConfig.base_url,
+            timeout: obj['one-ai.timeout'] ?? obj.timeout ?? fromConfig.timeout,
+            debug: obj['one-ai.debug'] ?? obj.debug ?? fromConfig.debug
         };
     }
-    catch (e) {
-        throw e instanceof Error ? e : new Error(String(e));
+    catch {
+        return fromConfig;
     }
 }
 function getAutoConnectSetting() {

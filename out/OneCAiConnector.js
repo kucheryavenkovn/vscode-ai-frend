@@ -7,6 +7,7 @@ class OneCAiConnector {
     headers;
     timeout;
     debug;
+    currentAbortController = null;
     constructor(token, baseUrl = 'https://code.1c.ai', timeout = 30, debug = false) {
         this.baseUrl = baseUrl;
         this.headers = {
@@ -40,10 +41,17 @@ class OneCAiConnector {
             throw error;
         }
     }
+    abort() {
+        if (this.currentAbortController) {
+            this.currentAbortController.abort();
+            this.currentAbortController = null;
+        }
+    }
     async _doPostStream(path, payload, onLine) {
         const url = new URL(path, this.baseUrl);
         const body = JSON.stringify(payload);
         const controller = new AbortController();
+        this.currentAbortController = controller;
         const timeoutId = setTimeout(() => controller.abort(), this.timeout);
         try {
             const response = await fetch(url.toString(), {
